@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"sort"
+	"strings"
 )
 
 // Provider is the master-set payment interface. It is the union of the
@@ -48,14 +50,24 @@ type ProviderConfig struct {
 	BaseURL string
 }
 
+// Route pins a charge shape to a specific provider. Empty fields are wildcards,
+// so a rule can target "all IDR virtual accounts" or one channel. Rules are
+// evaluated in order, after the card override.
+type Route struct {
+	Provider string
+	Currency Currency
+	Method   PaymentMethod
+	Channel  string
+}
+
 // Config configures the simplepay Client.
 type Config struct {
 	// Provider is the default provider key ("midtrans", "xendit", "stripe").
-	Provider string
-	APIKey   string
-	SecretKey   string
+	Provider      string
+	APIKey        string
+	SecretKey     string
 	WebhookSecret string
-	Sandbox      bool
+	Sandbox       bool
 
 	// Providers optionally configures multiple provider instances, keyed by
 	// provider name. When set, the top-level credential fields are ignored.
@@ -64,6 +76,12 @@ type Config struct {
 	// CardProvider selects the provider used for PaymentMethodCard charges
 	// (credit cards always via Stripe). Defaults to "stripe" when available.
 	CardProvider string
+
+	// Routing optionally pins currency/method/channel combinations to a
+	// provider. Credit cards always win over routing (CardProvider). The first
+	// matching rule whose provider is configured is used; otherwise the default
+	// provider handles the charge.
+	Routing []Route
 
 	// HTTPClient overrides the HTTP transport (tests/proxies).
 	HTTPClient *http.Client
@@ -163,17 +181,53 @@ func (c *Client) ProviderName() string { return c.defaultProvider.Name() }
 // Provider returns a specific configured provider, or nil.
 func (c *Client) Provider(name string) Provider { return c.providers[name] }
 
-// providerFor routes a charge: card payments go to the card provider.
-func (c *Client) providerFor(method PaymentMethod) Provider {
-	if method == PaymentMethodCard && c.cardProvider != nil {
+// ProviderNames lists the configured provider keys (sorted for stable output).
+func (c *Client) ProviderNames() []string {
+	names := make([]string, 0, len(c.providers))
+	for name := range c.providers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// Supports reports whether a provider key is configured on this client.
+func (c *Client) Supports(name string) bool { return c.providers[name] != nil }
+
+// providerFor routes a charge: cards go to the card provider, then the first
+// matching routing rule, then the default provider.
+func (c *Client) providerFor(req *ChargeRequest) Provider {
+	if req.PaymentMethod == PaymentMethodCard && c.cardProvider != nil {
 		return c.cardProvider
+	}
+	for _, rule := range c.cfg.Routing {
+		if rule.Provider == "" {
+			continue
+		}
+		if rule.Currency != "" && rule.Currency != req.Currency {
+			continue
+		}
+		if rule.Method != "" && rule.Method != req.PaymentMethod {
+			continue
+		}
+		if rule.Channel != "" && !strings.EqualFold(rule.Channel, req.PaymentChannel) {
+			continue
+		}
+		if p, ok := c.providers[rule.Provider]; ok {
+			return p
+		}
 	}
 	return c.defaultProvider
 }
 
-// Charge creates a payment with the default (or card) provider.
+// Charge creates a payment with the routed provider.
 func (c *Client) Charge(ctx context.Context, req *ChargeRequest) (*ChargeResponse, error) {
-	return c.providerFor(req.PaymentMethod).Charge(ctx, req)
+	return c.providerFor(req).Charge(ctx, req)
+}
+
+// ProviderForCharge reports which provider a charge would use (diagnostics).
+func (c *Client) ProviderForCharge(req *ChargeRequest) string {
+	return c.providerFor(req).Name()
 }
 
 // GetPaymentStatus delegates to the default provider.
@@ -203,7 +257,40 @@ func (c *Client) CreatePaymentLink(ctx context.Context, req *ChargeRequest) (*Ch
 
 // VerifyWebhook delegates to the default provider. The signature parameter is
 // the gateway-specific signature header value (X-Callback-Token,
-// X-Midtrans-Signature or Stripe-Signature).
+// X-Midtrans-Signature, Stripe-Signature or Doku's Signature).
 func (c *Client) VerifyWebhook(body []byte, signature string) (*WebhookEvent, error) {
 	return c.defaultProvider.VerifyWebhook(body, signature)
+}
+
+// VerifyWebhookHeaders verifies a callback whose signature spans several
+// headers (Doku) against one named provider. Providers without such a scheme
+// fall back to VerifyWebhook using the "Signature" header value.
+func (c *Client) VerifyWebhookHeaders(name string, headers map[string]string, body []byte) (*WebhookEvent, error) {
+	p, ok := c.providers[name]
+	if !ok || p == nil {
+		return nil, fmt.Errorf("simplepay: unknown provider %q", name)
+	}
+	type headerVerifier interface {
+		VerifyWebhookHeaders(map[string]string, []byte) (*WebhookEvent, error)
+	}
+	if hv, ok := p.(headerVerifier); ok {
+		return hv.VerifyWebhookHeaders(headers, body)
+	}
+	signature := ""
+	for k, v := range headers {
+		if strings.EqualFold(k, "Signature") {
+			signature = v
+		}
+	}
+	return p.VerifyWebhook(body, signature)
+}
+
+// VerifyWebhookFor verifies a callback against one named provider. Use it when
+// several providers are configured and the callback URL carries the provider.
+func (c *Client) VerifyWebhookFor(name string, body []byte, signature string) (*WebhookEvent, error) {
+	p, ok := c.providers[name]
+	if !ok || p == nil {
+		return nil, fmt.Errorf("simplepay: unknown provider %q", name)
+	}
+	return p.VerifyWebhook(body, signature)
 }

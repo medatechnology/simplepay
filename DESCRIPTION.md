@@ -29,10 +29,28 @@ right vendor implementation runs underneath.
 | Midtrans | Snap `/snap/v1/transactions` | `/v2/{order_id}/status` | `/v2/{order_id}/refund` | `/v2/{order_id}/cancel` | X-Midtrans-Signature (SHA512) |
 | Xendit | `/v2/invoices` | `/v2/invoices/{id}` | `/v2/invoices/{id}/refunds` | `/v2/invoices/{id}/expire` | X-Callback-Token |
 | Stripe | `/v1/checkout/sessions` | session status | `/v1/refunds` | session expire | Stripe-Signature (HMAC) |
+| Doku | `/checkout/v1/payment` | `/orders/v1/status/{invoice}` | — (`ErrNotSupported`) | — | `Signature` HMAC over Client-Id/Request-Id/Timestamp/Target/Digest |
 
 Cards (`PaymentMethodCard`) route to the `CardProvider` (default stripe when
 configured). Event types are normalized (`payment.success` / `payment.failed`
 / `payment.expired` + provider sub-types).
+
+## Multi-gateway routing
+
+`Config.Providers` configures any subset of vendors at once and `Config.Routing`
+(`[]Route{Provider,Currency,Method,Channel}`) pins a currency/method/channel to a
+provider; cards win over routing via `CardProvider`, and the first configured
+provider is the fallback. `Client.ProviderForCharge(req)` reports the decision
+for diagnostics.
+
+Webhooks: `VerifyWebhookFor(name, body, signature)` for a named provider and
+`VerifyWebhookHeaders(name, headers, body)` for gateways that sign a set of
+headers (Doku). Consumers (simplebilling/sureauth) put the provider in the
+callback URL (`/webhooks/payment?provider=doku`).
+
+Doku notes: config maps `APIKey` = Client-Id and `SecretKey` = Secret Key;
+`Sandbox` switches between `api-sandbox.doku.com` and `api.doku.com`; it is an
+IDR gateway, so card charges are rejected (route them to Stripe).
 
 ## Repo Facts
 
