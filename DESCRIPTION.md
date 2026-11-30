@@ -52,6 +52,15 @@ Doku notes: config maps `APIKey` = Client-Id and `SecretKey` = Secret Key;
 `Sandbox` switches between `api-sandbox.doku.com` and `api.doku.com`; it is an
 IDR gateway, so card charges are rejected (route them to Stripe).
 
+## Compatibility
+
+Additive-only: new vendors (`doku.go`), `Config.Routing`, `Client.ProviderNames/
+Supports/VerifyWebhookFor/VerifyWebhookHeaders` and the `Route` type are all
+opt-in. Existing `Config` fields, `Charge/GetPaymentStatus/Refund/Cancel/
+CreateCustomer/CreatePaymentLink/VerifyWebhook` behavior is unchanged when no
+routing rules are configured, so existing consumers keep compiling and behaving
+identically. Never repurpose a field or change a default without asking.
+
 ## Repo Facts
 
 - Go module `github.com/medatechnology/simplepay` (no runtime deps).
