@@ -48,6 +48,9 @@ type ProviderConfig struct {
 	Sandbox       bool
 	// BaseURL overrides the default API base URL (mainly for tests/proxies).
 	BaseURL string
+	// Options carries provider-specific settings (for example Stripe
+	// "idr_zero_decimal"). Unknown keys are ignored.
+	Options map[string]string
 }
 
 // Route pins a charge shape to a specific provider. Empty fields are wildcards,

@@ -44,7 +44,7 @@ func TestMidtransCharge(t *testing.T) {
 
 	resp, err := tc.client.Charge(context.Background(), &ChargeRequest{
 		Amount: 15000, Currency: CurrencyIDR, ReferenceID: "ref-mid",
-		Description: "pkg_500k - monthly",
+		Description:   "pkg_500k - monthly",
 		PaymentMethod: PaymentMethodVirtualAccount, PaymentChannel: "bca",
 		ExpiresIn: 24 * time.Hour,
 	})

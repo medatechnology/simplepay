@@ -30,11 +30,17 @@ const (
 // the underlying gateway does not provide.
 var ErrNotSupported = errors.New("simplepay: operation not supported by this provider")
 
+// ErrNotVerified is returned where a gateway's behavior cannot be confirmed
+// from its official documentation (ambiguous or unreachable docs). It fails
+// closed: the operation is refused instead of guessed. Wrap it with detail,
+// e.g. fmt.Errorf("simplepay: %w: ipaymu webhook signature bytes are ambiguous", ErrNotVerified).
+var ErrNotVerified = errors.New("simplepay: behavior not verified against vendor documentation")
+
 // ChargeRequest is the normalized charge/checkout request understood by every
 // provider implementation.
 type ChargeRequest struct {
-	Amount         int64             // smallest unit of Currency
-	Currency       Currency          // USD (cents) or IDR (rupiah)
+	Amount         int64    // smallest unit of Currency
+	Currency       Currency // USD (cents) or IDR (rupiah)
 	Description    string
 	CustomerEmail  string
 	CustomerName   string

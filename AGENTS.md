@@ -2,8 +2,10 @@
 
 ## Purpose
 Vendor-agnostic payment-gateway wrapper (interface + implementations) shared
-by the sureAuth family. Midtrans, Xendit and Stripe; **credit cards always
-route to Stripe** via the `CardProvider` routing.
+by the sureAuth family. Midtrans, Xendit, Stripe, Doku, Tripay, iPaymu, Faspay,
+Nicepay, PayPal, Paddle, Polar (+ gated Duitku/Espay); **credit cards always
+route to Stripe** via the `CardProvider` routing. None is verified against a live
+sandbox; ambiguous behavior returns `ErrNotVerified`.
 
 ## Ownership
 - Library tier of the Meda ecosystem. Consumers: sureauth (billing), later
@@ -19,7 +21,7 @@ route to Stripe** via the `CardProvider` routing.
   capabilities; a vendor lacking an operation returns `ErrNotSupported`
   ("not applicable") — never a fake success.
 - **Amounts** are smallest-unit per currency (USD cents, IDR rupiah) via
-  `CurrencyAmount`; Stripe treats IDR as zero-decimal — `ProviderUnits()` is
+  `CurrencyAmount`; Stripe takes IDR as rupiah x 100 (converted inside `stripe.go`; NOT_VERIFIED live; option `idr_zero_decimal`) — `ProviderUnits()` is
   the single conversion point.
 - **Webhooks**: `VerifyWebhook(body, signature)` per vendor (X-Callback-Token,
   X-Midtrans-Signature SHA512, Stripe-Signature HMAC). Event types normalized

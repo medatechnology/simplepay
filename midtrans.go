@@ -144,11 +144,11 @@ func (p *midtransProvider) Charge(ctx context.Context, req *ChargeRequest) (*Cha
 
 func (p *midtransProvider) GetPaymentStatus(ctx context.Context, providerRef string) (*PaymentStatus, error) {
 	var out struct {
-		TransactionStatus string  `json:"transaction_status"`
-		StatusCode        string  `json:"status_code"`
-		GrossAmount       string  `json:"gross_amount"`
-		TransactionTime   string  `json:"transaction_time"`
-		PaymentType       string  `json:"payment_type"`
+		TransactionStatus string `json:"transaction_status"`
+		StatusCode        string `json:"status_code"`
+		GrossAmount       string `json:"gross_amount"`
+		TransactionTime   string `json:"transaction_time"`
+		PaymentType       string `json:"payment_type"`
 	}
 	if err := doJSON(ctx, p.client, http.MethodGet, p.baseURL+"/v2/"+providerRef+"/status", nil, &out, &map[string]interface{}{}, p.basicAuth); err != nil {
 		return nil, err

@@ -109,7 +109,7 @@ func (p *xenditProvider) Charge(ctx context.Context, req *ChargeRequest) (*Charg
 		Currency    string     `json:"currency"`
 		ExpiryDate  *time.Time `json:"expiry_date"`
 		AvailableVA []struct {
-			BankCode     string `json:"bank_code"`
+			BankCode      string `json:"bank_code"`
 			AccountNumber string `json:"account_number"`
 		} `json:"available_banks"`
 		AvailableQRCodes []struct {

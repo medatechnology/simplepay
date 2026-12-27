@@ -50,10 +50,10 @@ func TestStripeCharge(t *testing.T) {
 	if resp.ExpiresAt == nil {
 		t.Fatal("expected expiry")
 	}
-	// Stripe IDR is zero-decimal: unit_amount stays 15000 (rupiah), currency lowercase.
+	// Stripe IDR is two-decimal: 15000 rupiah is sent as 1500000; currency lowercase.
 	li := captured["line_items"].([]interface{})[0].(map[string]interface{})
 	pd := li["price_data"].(map[string]interface{})
-	if pd["currency"] != "idr" || pd["unit_amount"] != float64(15000) {
+	if pd["currency"] != "idr" || pd["unit_amount"] != float64(1500000) {
 		t.Fatalf("price_data = %v", pd)
 	}
 	if !strings.Contains(captured["success_url"].(string), "{CHECKOUT_SESSION_ID}") {
@@ -151,5 +151,26 @@ func TestStripeWebhook(t *testing.T) {
 	ev, err = tc.client.VerifyWebhook(expired, stripeSignature("whsec_test", ts, expired))
 	if err != nil || ev.Type != "payment.expired" {
 		t.Fatalf("expired event = %+v, %v", ev, err)
+	}
+}
+
+func TestStripeIDRUnits(t *testing.T) {
+	std := &stripeProvider{}
+	legacy := &stripeProvider{idrZeroDecimal: true}
+	if got := std.wireAmount(15000, CurrencyIDR); got != 1500000 {
+		t.Fatalf("IDR out = %d, want 1500000", got)
+	}
+	if got := std.localAmount(1500000, CurrencyIDR); got != 15000 {
+		t.Fatalf("IDR back = %d, want 15000", got)
+	}
+	if got := std.wireAmount(1099, CurrencyUSD); got != 1099 {
+		t.Fatalf("USD must be unchanged, got %d", got)
+	}
+	if got := legacy.wireAmount(15000, CurrencyIDR); got != 15000 {
+		t.Fatalf("legacy IDR must pass through, got %d", got)
+	}
+	p, err := newStripe(ProviderConfig{APIKey: "sk", Options: map[string]string{"idr_zero_decimal": "true"}}, nil)
+	if err != nil || !p.(*stripeProvider).idrZeroDecimal {
+		t.Fatalf("option not honored: %v", err)
 	}
 }

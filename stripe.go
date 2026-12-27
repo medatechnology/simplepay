@@ -17,8 +17,14 @@ import (
 // stripeProvider implements Provider over the Stripe Checkout Sessions API.
 // Config mapping: APIKey = Stripe secret key (sk_...), WebhookSecret =
 // endpoint signing secret (whsec_...) used for webhook verification.
-// Stripe treats IDR as a zero-decimal currency: our IDR amount (rupiah) is
-// sent as-is; USD amounts are sent as cents — exactly our smallest units.
+// Stripe's currency docs say every currency is two-decimal unless listed as a
+// special case, and IDR is not listed (its maximum charge is 12 digits =
+// 9,999,999,999.99 IDR). So our IDR amount (rupiah) is sent to Stripe as
+// rupiah x 100 and divided by 100 when read back; USD is cents, unchanged.
+// This is inferred from the docs and not yet confirmed on a live Stripe
+// account (NOT_VERIFIED: run one sandbox IDR charge before production). The
+// pre-2026-12 behavior (rupiah as-is) stays available with the provider
+// option idr_zero_decimal=true.
 func init() {
 	Register("stripe", newStripe)
 }
@@ -27,6 +33,26 @@ type stripeProvider struct {
 	cfg     ProviderConfig
 	baseURL string
 	client  *http.Client
+	// idrZeroDecimal is the legacy opt-in: send IDR as whole rupiah.
+	idrZeroDecimal bool
+}
+
+const stripeIDRFactor = 100
+
+// wireAmount converts our smallest-unit amount to Stripe's integer amount.
+func (p *stripeProvider) wireAmount(amount int64, cur Currency) int64 {
+	if cur == CurrencyIDR && !p.idrZeroDecimal {
+		return amount * stripeIDRFactor
+	}
+	return amount
+}
+
+// localAmount converts a Stripe integer amount back to our smallest unit.
+func (p *stripeProvider) localAmount(amount int64, cur Currency) int64 {
+	if cur == CurrencyIDR && !p.idrZeroDecimal {
+		return amount / stripeIDRFactor
+	}
+	return amount
 }
 
 func newStripe(cfg ProviderConfig, httpClient *http.Client) (Provider, error) {
@@ -37,7 +63,7 @@ func newStripe(cfg ProviderConfig, httpClient *http.Client) (Provider, error) {
 	if cfg.APIKey == "" {
 		return nil, fmt.Errorf("simplepay: stripe requires APIKey (secret key)")
 	}
-	return &stripeProvider{cfg: cfg, baseURL: base, client: httpClient}, nil
+	return &stripeProvider{cfg: cfg, baseURL: base, client: httpClient, idrZeroDecimal: cfg.Options["idr_zero_decimal"] == "true"}, nil
 }
 
 func (p *stripeProvider) Name() string { return "stripe" }
@@ -53,7 +79,7 @@ func (p *stripeProvider) lineItem(req *ChargeRequest) []map[string]interface{} {
 			"quantity": 1,
 			"price_data": map[string]interface{}{
 				"currency":    strings.ToLower(string(req.Currency)),
-				"unit_amount": req.Amount,
+				"unit_amount": p.wireAmount(req.Amount, req.Currency),
 				"product_data": map[string]interface{}{
 					"name": req.Description,
 				},
@@ -64,11 +90,11 @@ func (p *stripeProvider) lineItem(req *ChargeRequest) []map[string]interface{} {
 
 func (p *stripeProvider) Charge(ctx context.Context, req *ChargeRequest) (*ChargeResponse, error) {
 	body := map[string]interface{}{
-		"mode":                   "payment",
-		"line_items":             p.lineItem(req),
-		"payment_method_types":   []string{"card"},
-		"client_reference_id":    req.ReferenceID,
-		"metadata":               req.Metadata,
+		"mode":                 "payment",
+		"line_items":           p.lineItem(req),
+		"payment_method_types": []string{"card"},
+		"client_reference_id":  req.ReferenceID,
+		"metadata":             req.Metadata,
 	}
 	if req.CustomerEmail != "" {
 		body["customer_email"] = req.CustomerEmail
@@ -130,7 +156,7 @@ func (p *stripeProvider) GetPaymentStatus(ctx context.Context, providerRef strin
 	return &PaymentStatus{
 		ProviderRef: out.ID,
 		Status:      stripeSessionStatus(out.Status, out.PaymentStatus),
-		Amount:      out.AmountTotal,
+		Amount:      p.localAmount(out.AmountTotal, cur),
 		Currency:    cur,
 		PaidAt:      paidAt,
 	}, nil
@@ -140,6 +166,7 @@ func (p *stripeProvider) Refund(ctx context.Context, req *RefundRequest) (*Refun
 	// Resolve the payment_intent from the checkout session first.
 	var sess struct {
 		PaymentIntent string `json:"payment_intent"`
+		Currency      string `json:"currency"`
 	}
 	if err := doJSON(ctx, p.client, http.MethodGet, p.baseURL+"/v1/checkout/sessions/"+url.PathEscape(req.ProviderRef), nil, &sess, &map[string]interface{}{}, p.bearerAuth); err != nil {
 		return nil, err
@@ -149,7 +176,7 @@ func (p *stripeProvider) Refund(ctx context.Context, req *RefundRequest) (*Refun
 	}
 	form := url.Values{}
 	form.Set("payment_intent", sess.PaymentIntent)
-	form.Set("amount", fmt.Sprintf("%d", req.Amount))
+	form.Set("amount", fmt.Sprintf("%d", p.wireAmount(req.Amount, Currency(strings.ToUpper(sess.Currency)))))
 	if req.Reason != "" {
 		form.Set("reason", req.Reason)
 	}
